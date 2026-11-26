@@ -30,6 +30,9 @@ from mount.install import init_installation_table
 from mount.occupancy import init_occupancy_table
 from mount.pages import show_mount_form, show_removal_form, submit_mount, submit_removal
 from mount.remove import init_removal_table
+from mountgroup.groups import init_group_tables
+from mountgroup.pages import (show_group_detail, show_mount_groups, submit_group_evidence,
+                              submit_group_removal, submit_mount_group)
 from proof.drafts import init_draft_tables
 from proof.pages import render_proof, render_revision_diff, submit_proof
 
@@ -47,7 +50,7 @@ def open_database(path):
             for initialize in (init_replica_tables, init_base_tables, init_pad_table, init_draft_tables,
                                init_seed_table, init_edition_tables, init_current_table, init_ticket_tables,
                                init_installation_table, init_occupancy_table, init_removal_table,
-                               init_closeout_tables):
+                               init_group_tables, init_closeout_tables):
                 initialize(db)
     except BaseException:
         db.close()
@@ -151,7 +154,26 @@ _POST = {
     '/parts': _add_part, '/parts/revise': _revise_part, '/parts/availability': _set_availability,
     '/proofs': submit_proof, '/editions': submit_edition, '/handoffs': submit_handoff,
     '/mounts': submit_mount, '/removals': submit_removal, '/closeouts': submit_closeout,
+    '/mount-groups': submit_mount_group,
 }
+
+
+def _group_action_path(path):
+    parts = path.strip('/').split('/')
+    return (len(parts) == 3 and parts[0] == 'mount-groups'
+            and parts[2] in ('removals', 'evidence'))
+
+
+def _dispatch_post(db, path, fields):
+    if path in _POST:
+        return _POST[path](db, fields)
+    if _group_action_path(path):
+        group_id = _read_path_id(path.strip('/').split('/')[1])
+        action = path.strip('/').split('/')[2]
+        if action == 'removals':
+            return submit_group_removal(db, group_id, fields)
+        return submit_group_evidence(db, group_id, fields)
+    raise NotFound('未知提交路径')
 
 
 def _get(db, path, fields):
@@ -171,6 +193,8 @@ def _get(db, path, fields):
             return show_handoff_form(db, fields)
         case '/mounts':
             return show_mount_form(db, fields)
+        case '/mount-groups':
+            return show_mount_groups(db, fields)
         case '/removals':
             return show_removal_form(db, fields)
         case '/closeouts':
@@ -184,9 +208,11 @@ def _get(db, path, fields):
             return show_edition(db, _read_path_id(edition_id))
         case ['handoffs', handoff_id]:
             return show_receipt(db, _read_path_id(handoff_id))
+        case ['mount-groups', group_id]:
+            return show_group_detail(db, _read_path_id(group_id))
         case ['closeouts', closeout_id]:
             return show_closeout(db, _read_path_id(closeout_id))
-    if path in _POST:
+    if path in _POST or _group_action_path(path):
         return error_view(405, '该入口须提交表单')
     raise NotFound('未知办理路径')
 
@@ -206,10 +232,8 @@ class Application:
                 if method == 'GET':
                     with transaction(db, write=False):
                         return _get(db, path, fields)
-                if method == 'POST' and path in _POST:
-                    return _POST[path](db, fields)
                 if method == 'POST':
-                    raise NotFound('未知提交路径')
+                    return _dispatch_post(db, path, fields)
                 return error_view(405, '该站点接收 GET 和 POST')
         except Conflict as error:
             return error_view(409, str(error))
@@ -297,6 +321,27 @@ def _demo():
         print(json.dumps({'receipt': receipt, 'closeout': history}, ensure_ascii=False, sort_keys=True))
 
 
+def _group_demo():
+    from mountgroup.scenario import lifecycle_record
+    record = lifecycle_record()
+    tickets = record['tickets']
+    print('失标组演示：样例签发 river-1，为 R1、R2、R3 开单后，将 R1/R2 两张原交接成组实装于 U1、U2。')
+    print(f"组号 {record['group_id']}；原交接 R1={tickets['R1']}、R2={tickets['R2']}。")
+    print(f"从 U1 撤装（原因：撤展搬回）后再交资格：{record['after_remove_U1_can_rehandoff']}，"
+          f"R1/R2 普通开单均被拦：{record['rehandoff_blocked_status_after_one']}；"
+          f"U1 当即释放，R3 普通单装 U1：{record['R3_mount_U1_status']}。")
+    print(f"再撤 U2 后资格：{record['after_remove_U2_can_rehandoff']}；"
+          f"实际开出新交接：{record['new_tickets']}，"
+          f"R1 新单装 U2：{record['R1_new_mount_U2_status']}。")
+    print(f"班末核对号 {record['closeout_id']} 已冻结两解与可再交结论；"
+          f"重开服务补报 U1=旧R2 后唯一归属 {record['late_evidence_determined']}，"
+          f"矛盾补报 {record['contradictory_evidence_status']}，"
+          f"R1 重复在途开单 {record['restart_duplicate_R1_status']}，"
+          f"旧账原样重领：{record['old_closeout_reclaimed_unchanged']}。")
+    print('POINTWISE_GROUP_SCENARIO '
+          + json.dumps(record, ensure_ascii=False, sort_keys=True))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='巡展复制件配装台')
     parser.add_argument('--db', type=Path, default=Path('tour.sqlite3'))
@@ -309,6 +354,7 @@ def main(argv=None):
     options = parser.parse_args(argv)
     if options.command == 'demo':
         _demo()
+        _group_demo()
     elif options.command == 'init':
         with closing(open_database(options.db)) as db:
             if options.sample:

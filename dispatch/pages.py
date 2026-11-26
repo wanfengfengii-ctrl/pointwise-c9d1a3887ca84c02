@@ -5,6 +5,8 @@ from dispatch.handover import open_handoff
 from dispatch.http import View, esc, field, form, link, select, table
 from dispatch.lookup import get_receipt
 from edition.snapshots import get_snapshot
+from mountgroup.groups import handoff_group_view
+from mountgroup.pages import seats_table_html
 
 
 def show_handoff_form(db, fields):
@@ -33,15 +35,33 @@ def submit_handoff(db, fields):
 
 
 def show_receipt(db, handoff_id):
-    return render_receipt(get_receipt(db, handoff_id))
+    receipt = get_receipt(db, handoff_id)
+    group = handoff_group_view(db, handoff_id)
+    return render_receipt(receipt, group=group)
 
 
-def render_receipt(receipt, status=200):
+def _group_block(group):
+    possible = ', '.join(group['possible_base_ids']) or '无'
+    determined = group['base_id'] if group['base_id'] is not None else '未能确认'
+    rehandoff = '可以按原入口再交' if group['can_rehandoff'] else '组内限制中，暂不能再交'
+    group_link = link(f"/mount-groups/{group['group_id']}", '进入原组')
+    body = f'<h2>失标组 {group["group_id"]}</h2>'
+    body += (f'<p>可能原座：{esc(possible)} · 认定原座：{esc(str(determined))} · '
+             f'再交资格：{esc(rehandoff)} · {group_link}</p>')
+    body += seats_table_html(group['seats'])
+    return body
+
+
+def render_receipt(receipt, status=200, group=None):
     ticket = receipt.ticket
     labels = {'pending': '未装', 'mounted': '在展', 'removed': '已撤'}
     body = f'<p>实物 {esc(ticket.replica_id)} · 背标 {esc(ticket.back)} · {labels[receipt.state]}</p>'
     body += link(f'/editions/{ticket.edition_id}', f'原正式版 {ticket.edition_id}')
-    if receipt.installation:
+    data = asdict(receipt)
+    if group is not None:
+        data.update(group)
+        body += _group_block(group)
+    elif receipt.installation:
         installation = receipt.installation
         body += table(('实装号', '底座', '实际槽标', '垫片'),
                       [(installation.id, installation.base_id, installation.slot, installation.pad_id)])
@@ -51,4 +71,4 @@ def render_receipt(receipt, status=200):
             body += link('/removals', '办理撤装', installation_id=installation.id)
     else:
         body += f'<p>{link("/mounts", "前往展台", handoff_id=ticket.id)}</p>'
-    return View(f'交接 {ticket.id}', asdict(receipt), body, status)
+    return View(f'交接 {ticket.id}', data, body, status)

@@ -34,6 +34,8 @@ def remove_mount(db, installation_id, reason):
         installation = get_installation(db, installation_id)
         if installation is None:
             raise NotFound(f'未知实装号：{installation_id}')
+        if installation.handoff_id is None:
+            raise RemovalConflict(f'实装 {installation_id} 属于失标组座，请从失标组详情按原底座撤装')
         if (find_removal_for_installation(db, installation_id) is not None
                 or get_occupancy(db, installation.base_id) != installation_id):
             raise RemovalConflict(f'该笔实装不在展：{installation_id}')

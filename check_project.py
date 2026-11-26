@@ -1,9 +1,10 @@
-"""Run this project's full unittest suite from the repository root."""
+"""Run this project's full unittest suite and the unmarked-group linkage check."""
 import sys
+import traceback
 import unittest
 
 
-def main():
+def run_unittest():
     suite = unittest.defaultTestLoader.discover('tests', top_level_dir='.')
     if suite.countTestCases():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
@@ -23,7 +24,28 @@ def main():
           f'expected_failures={len(result.expectedFailures)} '
           f'unexpected_successes={len(result.unexpectedSuccesses)} '
           f'result={"PASS" if successful else "FAIL"}')
-    return 0 if successful else 1
+    return successful
+
+
+def run_group_linkage_check():
+    try:
+        from mountgroup.scenario import verify_group_linkage
+        records = verify_group_linkage()
+    except Exception:  # noqa: BLE001 - 验证入口必须把任何断言/异常转为失败退出
+        print('GROUP-CHECK FAIL：失标组联动断言未通过', file=sys.stderr)
+        traceback.print_exc()
+        return False
+    for record in records:
+        print(f'GROUP-CHECK PASS {record["case_id"]} {record}')
+    print('GROUP-CHECK SUMMARY result=PASS cases='
+          + ','.join(record['case_id'] for record in records))
+    return True
+
+
+def main():
+    tests_pass = run_unittest()
+    groups_pass = run_group_linkage_check() if tests_pass else False
+    return 0 if tests_pass and groups_pass else 1
 
 
 if __name__ == '__main__':

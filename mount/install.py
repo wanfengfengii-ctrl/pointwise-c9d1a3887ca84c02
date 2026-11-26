@@ -7,6 +7,7 @@ from catalog.replicas import get_replica
 from dispatch.tickets import get_handoff
 from edition.snapshots import get_snapshot
 from mount.occupancy import claim_base, get_occupancy
+from mountgroup.links import find_group_id_for_handoff
 
 
 class MountConflict(Conflict):
@@ -23,8 +24,10 @@ class Installation:
 
 
 def init_installation_table(db):
+    # 失标组的座席在归属唯一确定前以 handoff_id 为空的实装行占位，
+    # 因此这里允许 handoff_id 为空；普通明标实装始终写入交接号。
     db.execute('''CREATE TABLE IF NOT EXISTS installations (
-        id INTEGER PRIMARY KEY, handoff_id INTEGER NOT NULL UNIQUE REFERENCES handoffs(id),
+        id INTEGER PRIMARY KEY, handoff_id INTEGER UNIQUE REFERENCES handoffs(id),
         base_id TEXT NOT NULL REFERENCES bases(id), slot TEXT NOT NULL,
         pad_id TEXT NOT NULL REFERENCES pads(id))''')
 
@@ -43,6 +46,8 @@ def _installation_context(db, handoff_id, base_id):
     ticket = get_handoff(db, record_id(handoff_id))
     if ticket is None:
         raise NotFound(f'未知交接号：{handoff_id}')
+    if find_group_id_for_handoff(db, ticket.id) is not None:
+        raise MountConflict(f'交接 {ticket.id} 是失标组原单，组内旧单不按普通明标再次实装')
     if ticket.ended or find_installation_for_handoff(db, ticket.id):
         raise MountConflict(f'交接已办理实装：{ticket.id}')
     identifier(base_id, '实际底座编号')

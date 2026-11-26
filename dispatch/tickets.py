@@ -52,3 +52,8 @@ def end_handoff(db, handoff_id):
     result = db.execute('UPDATE handoffs SET ended = 1 WHERE id = ? AND ended = 0', (handoff_id,))
     if not result.rowcount:
         raise Conflict(f'交接已结束或不存在：{handoff_id}')
+
+
+def close_handoff_if_open(db, handoff_id):
+    """失标组在某件的所有可能原座均撤下后解除在途限制；幂等。"""
+    db.execute('UPDATE handoffs SET ended = 1 WHERE id = ? AND ended = 0', (handoff_id,))

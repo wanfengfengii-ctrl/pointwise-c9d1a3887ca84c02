@@ -5,6 +5,7 @@ from dispatch.http import View, esc, field, form, link, select, table
 from dispatch.lookup import get_receipt
 from mount.install import get_installation, install_mount, list_install_options
 from mount.remove import remove_mount
+from mountgroup.links import find_group_id_for_handoff
 
 
 def show_mount_form(db, fields):
@@ -12,11 +13,17 @@ def show_mount_form(db, fields):
     base_id = fields.get('base_id', '')
     if not raw_id:
         controls = field('handoff_id', '交接号')
-        return View('展台实装', {}, form('/mounts', controls, '领取交接', method='get'))
+        body = form('/mounts', controls, '领取交接', method='get')
+        body += f'<p>到货失标、整组配装请走{link("/mount-groups", "失标组实装")}。</p>'
+        return View('展台实装', {}, body)
     handoff_id = record_id(raw_id)
     receipt = get_receipt(db, handoff_id)
     ticket = receipt.ticket
+    group_id = find_group_id_for_handoff(db, ticket.id)
     body = f'<p>交接 {ticket.id} · 原正式版 {ticket.edition_id} · 背标 {esc(ticket.back)}</p>'
+    if group_id is not None:
+        body += (f'<p role="alert">该交接属于失标组 {group_id}，组内旧单不按普通明标办理；'
+                 f'请从{link(f"/mount-groups/{group_id}", "失标组详情")}按原座撤装或补报。</p>')
     data = {'handoff_id': ticket.id, 'edition_id': ticket.edition_id, 'back': ticket.back,
             'base_id': base_id, 'allowed_pads': []}
     if receipt.installation:

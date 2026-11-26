@@ -1,8 +1,7 @@
-from dataclasses import asdict
-
 from audit.closeout import create_closeout
 from audit.history import read_closeout
 from dispatch.http import View, esc, field, form, link, table
+from mountgroup.pages import group_tables_html
 
 
 def submit_closeout(db, fields):
@@ -18,6 +17,8 @@ def show_closeout(db, closeout_id=None):
 
 
 def render_closeout(snapshot, status=200):
+    data = {'id': snapshot.id, 'exhibition': snapshot.exhibition,
+            'categories': snapshot.categories}
     body = f'<p>展次 {esc(snapshot.exhibition)} · {link(f"/closeouts/{snapshot.id}", "重领此页")}</p>'
     for category, label in (('pending', '未装'), ('mounted', '在展'), ('removed', '已撤')):
         entries = snapshot.categories[category]
@@ -32,4 +33,9 @@ def render_closeout(snapshot, status=200):
                          installation.get('slot', ''), installation.get('pad_id', ''),
                          removal.get('id', ''), removal.get('reason', '')))
         body += table(('交接号', '原发行', '实物', '背标', '实装号', '底座', '槽标', '垫片', '撤装号', '原因'), rows)
-    return View(f'班末核对 {snapshot.id}', asdict(snapshot), body, status)
+    if snapshot.mount_groups:
+        data['mount_groups'] = snapshot.mount_groups
+        body += f'<h2>失标组（{len(snapshot.mount_groups)}）</h2>'
+        for group in snapshot.mount_groups:
+            body += group_tables_html(group)
+    return View(f'班末核对 {snapshot.id}', data, body, status)
